@@ -45,36 +45,31 @@ function uploadOneFile(
 }
 
 // Upload directly to Google Drive via a resumable URL (bypasses Vercel body limit entirely).
-function uploadToResumableUrl(
+async function uploadToResumableUrl(
   file: File,
   uploadUrl: string,
   onProgress: (p: UploadProgressType) => void
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.upload.addEventListener("progress", (e) => {
-      if (e.lengthComputable)
-        onProgress({ phase: "sending", percent: Math.round((e.loaded / e.total) * 100) });
+  const mimeType = file.type || "video/quicktime";
+  onProgress({ phase: "sending", percent: 10 });
+
+  let response: Response;
+  try {
+    response = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": mimeType },
+      body: file,
     });
-    xhr.upload.addEventListener("load", () => onProgress({ phase: "saving", percent: 100 }));
-    xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else if (xhr.status === 0) {
-        reject(new Error("CORS или сеть заблокировали загрузку в Drive"));
-      } else {
-        reject(new Error(`Drive ответил ${xhr.status}`));
-      }
-    });
-    xhr.addEventListener("error", () =>
-      reject(new Error("Нет соединения с Google Drive"))
-    );
-    xhr.addEventListener("timeout", () => reject(new Error("Превышено время ожидания")));
-    xhr.timeout = 30 * 60 * 1000;
-    xhr.open("PUT", uploadUrl);
-    xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
-    xhr.send(file);
-  });
+  } catch (err) {
+    throw new Error(`Нет соединения с Google Drive: ${err instanceof Error ? err.message : err}`);
+  }
+
+  onProgress({ phase: "saving", percent: 100 });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Drive ответил ${response.status}: ${body.slice(0, 150)}`);
+  }
 }
 
 // Photos → /api/upload (with compression)
@@ -107,7 +102,7 @@ async function uploadAllFiles(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               filename: sf.file.name,
-              mimeType: sf.file.type || "video/quicktime",
+              mimeType: sf.file.type || "video/quicktime", // .mov on iOS may have empty type
               fileType: "video",
             }),
           });
