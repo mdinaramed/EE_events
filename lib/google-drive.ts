@@ -25,6 +25,13 @@ export function getDriveClient() {
   return google.drive({ version: "v3", auth });
 }
 
+export async function getAccessToken(): Promise<string> {
+  const auth = buildAuthClient();
+  const { token } = await auth.getAccessToken();
+  if (!token) throw new Error("[google-drive] Could not get access token");
+  return token;
+}
+
 export interface DriveUploadResult {
   id: string;
   name: string;

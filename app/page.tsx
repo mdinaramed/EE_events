@@ -44,7 +44,34 @@ function uploadOneFile(
   });
 }
 
-// Upload files one-by-one so each request stays within Vercel's 4.5 MB body limit.
+// Upload directly to Google Drive via a resumable URL (bypasses Vercel body limit entirely).
+function uploadToResumableUrl(
+  file: File,
+  uploadUrl: string,
+  onProgress: (p: UploadProgressType) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.upload.addEventListener("progress", (e) => {
+      if (e.lengthComputable)
+        onProgress({ phase: "sending", percent: Math.round((e.loaded / e.total) * 100) });
+    });
+    xhr.upload.addEventListener("load", () => onProgress({ phase: "saving", percent: 100 }));
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(`Drive upload error: ${xhr.status}`));
+    });
+    xhr.addEventListener("error", () => reject(new Error("Network error")));
+    xhr.addEventListener("timeout", () => reject(new Error("Timeout")));
+    xhr.timeout = 30 * 60 * 1000; // 30 min for large videos
+    xhr.open("PUT", uploadUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.send(file);
+  });
+}
+
+// Photos → /api/upload (with compression)
+// Videos → /api/get-upload-url → direct PUT to Google Drive (no Vercel size limit)
 async function uploadAllFiles(
   files: SelectedFile[],
   onProgress: (p: UploadProgressType) => void
@@ -54,7 +81,6 @@ async function uploadAllFiles(
 
   for (let i = 0; i < files.length; i++) {
     const sf = files[i];
-    // Overall progress: each file is 1/N of the total
     const fileProgress = (p: UploadProgressType) => {
       const base = i / files.length;
       const slice = 1 / files.length;
@@ -65,10 +91,29 @@ async function uploadAllFiles(
     };
 
     try {
-      const compressed = await compressFile(sf.file);
-      const result = await uploadOneFile(compressed, fileProgress);
-      uploaded += result.uploaded;
-      if (result.errors.length) errors.push(...result.errors);
+      if (sf.type === "video") {
+        // Get a one-time resumable upload URL from our server
+        const res = await fetch("/api/get-upload-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filename: sf.file.name,
+            mimeType: sf.file.type || "video/mp4",
+            fileType: "video",
+          }),
+        });
+        if (!res.ok) throw new Error("Не удалось получить URL для загрузки");
+        const { uploadUrl } = await res.json() as { uploadUrl: string };
+        // Upload directly to Google Drive — bypasses Vercel completely
+        await uploadToResumableUrl(sf.file, uploadUrl, fileProgress);
+        uploaded++;
+      } else {
+        // Photo: compress then send via /api/upload
+        const compressed = await compressFile(sf.file);
+        const result = await uploadOneFile(compressed, fileProgress);
+        uploaded += result.uploaded;
+        if (result.errors.length) errors.push(...result.errors);
+      }
     } catch (err) {
       errors.push(`"${sf.file.name}": ${err instanceof Error ? err.message : "ошибка"}`);
     }
