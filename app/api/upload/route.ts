@@ -9,7 +9,7 @@ import type { UploadResponse } from "@/types";
 export const runtime = "nodejs";
 
 // Allow up to 10 minutes for very large file uploads
-export const maxDuration = 600;
+export const maxDuration = 300;
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const photosFolder = process.env.PHOTOS_FOLDER_ID;
