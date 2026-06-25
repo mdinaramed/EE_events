@@ -1,0 +1,119 @@
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Great+Vibes&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --gold:        #C9A45C;
+  --gold-soft:   #E7C97B;
+  --gold-dark:   #9B7520;
+  --gold-deep:   #7A5C18;
+  --cream:       #FAF7F2;
+  --cream-dark:  #F0E8DA;
+  --charcoal:    #1C1C1C;
+  --text-muted:  rgba(28,28,28,0.5);
+}
+
+* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background-color: var(--cream);
+  color: var(--charcoal);
+}
+
+/* ── Fonts ── */
+.font-serif-title {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-weight: 300;
+}
+.font-script {
+  font-family: 'Great Vibes', cursive;
+  font-weight: 400;
+}
+
+/* ── Animations ── */
+@keyframes fadeIn  { from { opacity: 0 } to { opacity: 1 } }
+@keyframes slideUp { from { opacity: 0; transform: translateY(24px) } to { opacity: 1; transform: translateY(0) } }
+@keyframes shimmer {
+  0%   { background-position:  200% center }
+  100% { background-position: -200% center }
+}
+@keyframes heartbeat {
+  0%, 100% { transform: scale(1) }
+  14%       { transform: scale(1.15) }
+  28%       { transform: scale(1) }
+  42%       { transform: scale(1.1) }
+  56%       { transform: scale(1) }
+}
+@keyframes spin { to { transform: rotate(360deg) } }
+
+.animate-fade-in  { animation: fadeIn  0.6s ease-out both }
+.animate-slide-up { animation: slideUp 0.6s ease-out both }
+.animate-spin     { animation: spin    1s   linear infinite }
+.animate-heartbeat { animation: heartbeat 1.6s ease-in-out infinite }
+
+/* ── Gold text gradient ── */
+.text-gold-gradient {
+  background: linear-gradient(160deg, var(--gold-dark) 0%, var(--gold) 45%, var(--gold-soft) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ── Gold progress bar ── */
+.progress-bar {
+  background: linear-gradient(90deg, var(--gold-dark), var(--gold), var(--gold-soft), var(--gold));
+  background-size: 200% auto;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* ── Hero ── */
+.hero-photo {
+  background-image: url('/images/hero.jpg');
+  background-size: cover;
+  background-position: center top;
+  background-repeat: no-repeat;
+}
+.hero-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(0,0,0,0.08)  0%,
+    rgba(0,0,0,0.20)  35%,
+    rgba(0,0,0,0.55)  65%,
+    rgba(0,0,0,0.72)  100%
+  );
+}
+
+/* ── Ornament divider ── */
+.ornament {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--gold);
+}
+.ornament::before,
+.ornament::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold-soft), transparent);
+}
+
+/* ── Gold divider (used in other components) ── */
+.gold-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.gold-divider::before,
+.gold-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold-soft), transparent);
+}
