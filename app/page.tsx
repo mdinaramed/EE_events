@@ -58,14 +58,21 @@ function uploadToResumableUrl(
     });
     xhr.upload.addEventListener("load", () => onProgress({ phase: "saving", percent: 100 }));
     xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new Error(`Drive upload error: ${xhr.status}`));
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else if (xhr.status === 0) {
+        reject(new Error("CORS или сеть заблокировали загрузку в Drive"));
+      } else {
+        reject(new Error(`Drive ответил ${xhr.status}`));
+      }
     });
-    xhr.addEventListener("error", () => reject(new Error("Network error")));
-    xhr.addEventListener("timeout", () => reject(new Error("Timeout")));
-    xhr.timeout = 30 * 60 * 1000; // 30 min for large videos
+    xhr.addEventListener("error", () =>
+      reject(new Error("Нет соединения с Google Drive"))
+    );
+    xhr.addEventListener("timeout", () => reject(new Error("Превышено время ожидания")));
+    xhr.timeout = 30 * 60 * 1000;
     xhr.open("PUT", uploadUrl);
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
     xhr.send(file);
   });
 }
@@ -92,19 +99,35 @@ async function uploadAllFiles(
 
     try {
       if (sf.type === "video") {
-        // Get a one-time resumable upload URL from our server
-        const res = await fetch("/api/get-upload-url", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filename: sf.file.name,
-            mimeType: sf.file.type || "video/mp4",
-            fileType: "video",
-          }),
-        });
-        if (!res.ok) throw new Error("Не удалось получить URL для загрузки");
-        const { uploadUrl } = await res.json() as { uploadUrl: string };
-        // Upload directly to Google Drive — bypasses Vercel completely
+        // Step 1: ask server for a one-time Google Drive resumable upload URL
+        let urlRes: Response;
+        try {
+          urlRes = await fetch("/api/get-upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filename: sf.file.name,
+              mimeType: sf.file.type || "video/quicktime",
+              fileType: "video",
+            }),
+          });
+        } catch {
+          throw new Error("Нет связи с сервером");
+        }
+        if (!urlRes.ok) {
+          const body = await urlRes.text().catch(() => "");
+          throw new Error(`Сервер вернул ${urlRes.status}: ${body.slice(0, 120)}`);
+        }
+        let uploadUrl: string;
+        try {
+          const json = await urlRes.json() as { uploadUrl?: string; error?: string };
+          if (!json.uploadUrl) throw new Error(json.error ?? "uploadUrl отсутствует");
+          uploadUrl = json.uploadUrl;
+        } catch (e) {
+          throw new Error(`Ответ сервера некорректен: ${e instanceof Error ? e.message : e}`);
+        }
+
+        // Step 2: upload directly from browser to Google Drive
         await uploadToResumableUrl(sf.file, uploadUrl, fileProgress);
         uploaded++;
       } else {
