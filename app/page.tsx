@@ -44,32 +44,77 @@ function uploadOneFile(
   });
 }
 
-// Upload directly to Google Drive via a resumable URL (bypasses Vercel body limit entirely).
-async function uploadToResumableUrl(
+// Upload video directly from browser to Google Drive.
+// The browser initiates the resumable session itself (using a token from our server),
+// so Google sees a browser Origin and returns proper CORS headers.
+async function uploadVideoFromBrowser(
   file: File,
-  uploadUrl: string,
   onProgress: (p: UploadProgressType) => void
 ): Promise<void> {
   const mimeType = file.type || "video/quicktime";
+
+  // Step 1: get a short-lived access token from our server
+  let tokenData: { accessToken: string; videosFolderId: string };
+  try {
+    const res = await fetch("/api/get-upload-token");
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`Сервер вернул ${res.status}: ${body.slice(0, 100)}`);
+    }
+    tokenData = await res.json();
+  } catch (err) {
+    throw new Error(`Не удалось получить токен: ${err instanceof Error ? err.message : err}`);
+  }
+
+  onProgress({ phase: "sending", percent: 5 });
+
+  // Step 2: browser initiates resumable upload session (CORS-safe because browser sends Origin)
+  let uploadUrl: string;
+  try {
+    const initRes = await fetch(
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokenData.accessToken}`,
+          "Content-Type": "application/json",
+          "X-Upload-Content-Type": mimeType,
+        },
+        body: JSON.stringify({
+          name: file.name,
+          parents: [tokenData.videosFolderId],
+        }),
+      }
+    );
+    if (!initRes.ok) {
+      const body = await initRes.text().catch(() => "");
+      throw new Error(`Drive отклонил сессию ${initRes.status}: ${body.slice(0, 150)}`);
+    }
+    const url = initRes.headers.get("Location");
+    if (!url) throw new Error("Drive не вернул URL для загрузки");
+    uploadUrl = url;
+  } catch (err) {
+    throw new Error(`Ошибка старта загрузки: ${err instanceof Error ? err.message : err}`);
+  }
+
   onProgress({ phase: "sending", percent: 10 });
 
-  let response: Response;
+  // Step 3: upload file directly from browser to Drive
   try {
-    response = await fetch(uploadUrl, {
+    const uploadRes = await fetch(uploadUrl, {
       method: "PUT",
       headers: { "Content-Type": mimeType },
       body: file,
     });
+    if (!uploadRes.ok) {
+      const body = await uploadRes.text().catch(() => "");
+      throw new Error(`Drive ответил ${uploadRes.status}: ${body.slice(0, 150)}`);
+    }
   } catch (err) {
-    throw new Error(`Нет соединения с Google Drive: ${err instanceof Error ? err.message : err}`);
+    throw new Error(`Ошибка загрузки файла: ${err instanceof Error ? err.message : err}`);
   }
 
   onProgress({ phase: "saving", percent: 100 });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`Drive ответил ${response.status}: ${body.slice(0, 150)}`);
-  }
 }
 
 // Photos → /api/upload (with compression)
@@ -94,36 +139,7 @@ async function uploadAllFiles(
 
     try {
       if (sf.type === "video") {
-        // Step 1: ask server for a one-time Google Drive resumable upload URL
-        let urlRes: Response;
-        try {
-          urlRes = await fetch("/api/get-upload-url", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              filename: sf.file.name,
-              mimeType: sf.file.type || "video/quicktime", // .mov on iOS may have empty type
-              fileType: "video",
-            }),
-          });
-        } catch {
-          throw new Error("Нет связи с сервером");
-        }
-        if (!urlRes.ok) {
-          const body = await urlRes.text().catch(() => "");
-          throw new Error(`Сервер вернул ${urlRes.status}: ${body.slice(0, 120)}`);
-        }
-        let uploadUrl: string;
-        try {
-          const json = await urlRes.json() as { uploadUrl?: string; error?: string };
-          if (!json.uploadUrl) throw new Error(json.error ?? "uploadUrl отсутствует");
-          uploadUrl = json.uploadUrl;
-        } catch (e) {
-          throw new Error(`Ответ сервера некорректен: ${e instanceof Error ? e.message : e}`);
-        }
-
-        // Step 2: upload directly from browser to Google Drive
-        await uploadToResumableUrl(sf.file, uploadUrl, fileProgress);
+        await uploadVideoFromBrowser(sf.file, fileProgress);
         uploaded++;
       } else {
         // Photo: compress then send via /api/upload
