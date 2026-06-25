@@ -7,17 +7,20 @@ import { FilePreview } from "@/components/FilePreview";
 import { SuccessScreen } from "@/components/SuccessScreen";
 import { UploadProgress } from "@/components/UploadProgress";
 import { validateFile, getFileType, isLargeFile } from "@/utils/validation";
+import { compressFile } from "@/utils/compress";
 import { translations, type Lang } from "@/lib/translations";
 import type { SelectedFile, UploadState, UploadResponse, UploadProgress as UploadProgressType } from "@/types";
 
 let idCounter = 0;
 const nextId = () => String(++idCounter);
 
-function uploadWithProgress(
-  formData: FormData,
+function uploadOneFile(
+  file: File,
   onProgress: (p: UploadProgressType) => void
 ): Promise<UploadResponse> {
   return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append("files", file);
     const xhr = new XMLHttpRequest();
     xhr.upload.addEventListener("progress", (e) => {
       if (e.lengthComputable)
@@ -35,10 +38,43 @@ function uploadWithProgress(
     });
     xhr.addEventListener("error", () => reject(new Error("Network error")));
     xhr.addEventListener("timeout", () => reject(new Error("Request timed out")));
-    xhr.timeout = 15 * 60 * 1000;
+    xhr.timeout = 10 * 60 * 1000;
     xhr.open("POST", "/api/upload");
     xhr.send(formData);
   });
+}
+
+// Upload files one-by-one so each request stays within Vercel's 4.5 MB body limit.
+async function uploadAllFiles(
+  files: SelectedFile[],
+  onProgress: (p: UploadProgressType) => void
+): Promise<{ uploaded: number; errors: string[] }> {
+  let uploaded = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < files.length; i++) {
+    const sf = files[i];
+    // Overall progress: each file is 1/N of the total
+    const fileProgress = (p: UploadProgressType) => {
+      const base = i / files.length;
+      const slice = 1 / files.length;
+      onProgress({
+        phase: p.phase,
+        percent: Math.round((base + (p.percent / 100) * slice) * 100),
+      });
+    };
+
+    try {
+      const compressed = await compressFile(sf.file);
+      const result = await uploadOneFile(compressed, fileProgress);
+      uploaded += result.uploaded;
+      if (result.errors.length) errors.push(...result.errors);
+    } catch (err) {
+      errors.push(`"${sf.file.name}": ${err instanceof Error ? err.message : "ошибка"}`);
+    }
+  }
+
+  return { uploaded, errors };
 }
 
 export default function Home() {
@@ -51,6 +87,7 @@ export default function Home() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadedCount, setUploadedCount] = useState(0);
   const [progress, setProgress] = useState<UploadProgressType>({ phase: "sending", percent: 0 });
+  const [resetKey, setResetKey] = useState(0);
 
   useEffect(() => {
     return () => {
@@ -88,16 +125,14 @@ export default function Home() {
     setState("uploading");
     setUploadError(null);
     setProgress({ phase: "sending", percent: 0 });
-    const formData = new FormData();
-    files.forEach(({ file }) => formData.append("files", file));
     try {
-      const data = await uploadWithProgress(formData, setProgress);
+      const { uploaded, errors } = await uploadAllFiles(files, setProgress);
       files.forEach((f) => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
-      setUploadedCount(data.uploaded);
-      if (data.errors.length) setValidationErrors(data.errors);
+      setUploadedCount(uploaded);
+      if (errors.length) setValidationErrors(errors);
       setFiles([]);
-      setState(data.success ? "success" : "error");
-      if (!data.success) setUploadError("Не удалось загрузить файлы в Google Drive.");
+      setState(uploaded > 0 ? "success" : "error");
+      if (uploaded === 0) setUploadError("Не удалось загрузить файлы в Google Drive.");
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : t.networkError);
       setState("error");
@@ -110,6 +145,7 @@ export default function Home() {
     setValidationErrors([]);
     setUploadError(null);
     setState("idle");
+    setResetKey((k) => k + 1); // force re-mount of file input — clears iOS cache
   }
 
   const isMainView = state === "idle" || state === "error";
@@ -242,6 +278,7 @@ export default function Home() {
 
               {/* Primary upload button */}
               <UploadButton
+                key={resetKey}
                 onFilesSelected={addFiles}
                 variant="primary"
                 label={t.uploadTitle}
@@ -328,6 +365,7 @@ export default function Home() {
               <FilePreview files={files} onRemove={handleRemoveFile} t={t} />
 
               <UploadButton
+                key={`more-${resetKey}`}
                 onFilesSelected={addFiles}
                 variant="outline"
                 label={t.addMore}
